@@ -17,22 +17,47 @@
 <body>
 <header>
   <div><h1 id="title">Golf Scramble</h1><p id="subtitle"></p></div>
-  <button id="alerts" data-act="alerts"></button>
+  <div class="tools"><button data-act="admin" id="admin">Admin</button><button id="alerts" data-act="alerts"></button></div>
 </header>
 <div id="status" role="status"></div>
+<div id="notice" role="status"></div>
 <div id="toasts" aria-live="polite"></div>
 <main>
-  <section id="tab-board"></section>
+  <section id="tab-board"><div id="board"></div><div id="more"></div></section>
   <section id="tab-card" hidden></section>
   <section id="tab-score" hidden></section>
-  <section id="tab-setup" hidden></section>
+  <section id="tab-chat" hidden>
+    <h2>Group chat</h2>
+    <form id="chat-form">
+      <label>Your name<input id="chat-name" maxlength="20" autocomplete="off"></label>
+      <div class="quick"><button type="button" data-quick="👏">👏</button><button type="button" data-quick="🔥">🔥</button><button type="button" data-quick="😂">😂</button><button type="button" data-quick="🍺">🍺</button><button type="button" data-quick="⛳">⛳</button></div>
+      <label>Message to everyone<input id="chat-text" maxlength="200" autocomplete="off" enterkeyhint="send"></label>
+      <button class="primary">Send</button>
+    </form>
+    <div id="chat-list"></div>
+  </section>
+  <section id="tab-admin" hidden></section>
 </main>
 <nav>
   <button data-tab="board" class="on">Leaders</button>
   <button data-tab="card">Card</button>
   <button data-tab="score">Score</button>
-  <button data-tab="setup">Setup</button>
+  <button data-tab="chat" id="nav-chat">Chat</button>
 </nav>
+<script>
+// A new version downloads completely in the background, then the page reloads into it: at once if just opened,
+// otherwise the next time you come back to the app, unless something is half typed (appBusy, in app.js).
+if ('serviceWorker' in navigator) {
+  var busy = function () { return window.appBusy && window.appBusy(); };
+  var updating = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!updating) { updating = true; return; }
+    if (performance.now() < 10000 && !busy()) location.reload();
+    else document.addEventListener('visibilitychange', function () { if (!document.hidden && !busy()) location.reload(); });
+  });
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+}
+</script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-database-compat.js"></script>
 <script type="module" src="app.js"></script>

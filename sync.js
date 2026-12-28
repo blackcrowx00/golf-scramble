@@ -41,6 +41,13 @@ export function startSync(cfg, { onChange, onScores, onConfirmed, onDropped }) {
       if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'permission' : 'server ' + r.status);
     } finally { clearTimeout(timer); }
   }
+  // Setup changes carry the admin code. The database checks it against a copy that no phone can read.
+  // The code is tied to the time n, so what is stored from the last change can't be used again.
+  let lastProof = 0;
+  function asAdmin(changes, code = store.get('admin')) {
+    lastProof = Math.max(Math.round(serverNow()), lastProof + 1);
+    return sendNow({ ...changes, proof: { code: `${code || ''}:${lastProof}`, n: String(lastProof) } });
+  }
   const serverNow = () => Date.now() + offset;
   const saveCache = () => { if (!s.viewId) store.set('cache', { liveId: s.liveId, raw: s.raw, courses: s.courses }); };
   const saveOutbox = () => store.set('outbox', s.pending);
@@ -137,10 +144,24 @@ export function startSync(cfg, { onChange, onScores, onConfirmed, onDropped }) {
       const up = { [`rounds/${rid}/setup`]: setup };
       for (const [id, c] of Object.entries(courses)) up['courses/' + id] = c;
       if (makeLive) up.current = rid;
-      return sendNow(up);
+      return asAdmin(up);
     },
-    makeLive: rid => sendNow({ current: rid }),
-    deleteCourse: id => sendNow({ ['courses/' + id]: null }),
+    makeLive: rid => asAdmin({ current: rid }),
+    deleteCourse: id => asAdmin({ ['courses/' + id]: null }),
+    // Returns true when no code existed yet, so this one is now the admin code. The rules allow that only once.
+    async unlock(code) {
+      let first = false;
+      try { await asAdmin({}, code); } catch (err) {
+        if (!/permission/.test(err.message)) throw err;
+        await sendNow({ secret: { code } }); first = true;
+      }
+      store.set('admin', code);
+      return first;
+    },
+    async changeCode(code) { await asAdmin({ 'secret/code': code }); store.set('admin', code); },
+    announce: text => asAdmin({ [`rounds/${s.liveId}/notice`]: text ? { text, at: { '.sv': 'timestamp' } } : null }),
+    sendChat: (id, m) => sendNow({ [`rounds/${s.liveId}/chat/${id}`]: { ...m, at: { '.sv': 'timestamp' } } }),
+    deleteChat: id => asAdmin({ [`rounds/${s.liveId}/chat/${id}`]: null }),
     async allRounds() {
       if (!s.connected) throw new Error('offline');
       return (await db.ref('rounds').once('value')).val() || {};

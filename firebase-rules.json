@@ -1,54 +1,151 @@
 {
   "rules": {
-    ".read": true,
+    "secret": {
+      ".write": "newData.exists() && (!data.exists() || (newData.parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().child('proof/n').val() > root.child('proof/n').val())))",
+      ".validate": "newData.hasChildren(['code'])",
+      "code": {
+        ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4,12}$/)"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "proof": {
+      ".write": "newData.hasChildren(['code', 'n'])",
+      ".validate": "newData.hasChildren(['code', 'n']) && root.child('secret/code').exists() && newData.child('code').val() === root.child('secret/code').val() + ':' + newData.child('n').val()",
+      "n": {
+        ".validate": "newData.isString() && newData.val().matches(/^[0-9]{13}$/)"
+      },
+      "$other": {
+        ".validate": false
+      },
+      "code": {
+        ".validate": "newData.isString()"
+      }
+    },
     "current": {
-      ".write": "newData.exists()",
+      ".read": true,
+      ".write": "newData.exists() && newData.parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().child('proof/n').val() > root.child('proof/n').val())",
       ".validate": "newData.isString() && newData.parent().child('rounds').child(newData.val()).child('setup').exists()"
     },
     "courses": {
+      ".read": true,
       "$course": {
-        ".write": true,
+        ".write": "newData.parent().parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().parent().child('proof/n').val() > root.child('proof/n').val())",
         ".validate": "$course.matches(/^[a-z0-9]{1,20}$/) && newData.hasChildren(['name', 'pars'])",
-        "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
-        "pars": { ".validate": "newData.isString() && newData.val().matches(/^[3-6]{9}([3-6]{9})?$/)" },
-        "$other": { ".validate": false }
+        "name": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40"
+        },
+        "pars": {
+          ".validate": "newData.isString() && newData.val().matches(/^[3-6]{9}([3-6]{9})?$/)"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "rounds": {
+      ".read": true,
       "$round": {
         "setup": {
-          ".write": "newData.exists() && $round.matches(/^[a-z0-9]{1,20}$/)",
+          ".write": "newData.exists() && $round.matches(/^[a-z0-9]{1,20}$/) && newData.parent().parent().parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().parent().parent().child('proof/n').val() > root.child('proof/n').val())",
           ".validate": "newData.hasChildren(['name', 'date', 'course', 'teams', 'mulligans', 'phoneAlerts'])",
-          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
-          "date": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)" },
-          "mulligans": { ".validate": "newData.isBoolean()" },
-          "phoneAlerts": { ".validate": "newData.isString() && newData.val().matches(/^(all|good|off)$/)" },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40"
+          },
+          "date": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+          },
+          "mulligans": {
+            ".validate": "newData.isBoolean()"
+          },
+          "phoneAlerts": {
+            ".validate": "newData.isString() && newData.val().matches(/^(all|good|off)$/)"
+          },
           "course": {
             ".validate": "newData.hasChildren(['name', 'pars'])",
-            "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
-            "pars": { ".validate": "newData.isString() && newData.val().matches(/^[3-6]{9}([3-6]{9})?$/)" },
-            "$other": { ".validate": false }
+            "name": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40"
+            },
+            "pars": {
+              ".validate": "newData.isString() && newData.val().matches(/^[3-6]{9}([3-6]{9})?$/)"
+            },
+            "$other": {
+              ".validate": false
+            }
           },
           "teams": {
             "$team": {
               ".validate": "$team.matches(/^[a-z0-9]{1,20}$/) && newData.hasChildren(['name', 'order'])",
-              "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24" },
-              "players": { ".validate": "newData.isString() && newData.val().length <= 80" },
-              "order": { ".validate": "newData.isNumber()" },
-              "$other": { ".validate": false }
+              "name": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24"
+              },
+              "players": {
+                ".validate": "newData.isString() && newData.val().length <= 80"
+              },
+              "order": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
             }
           },
-          "$other": { ".validate": false }
+          "$other": {
+            ".validate": false
+          }
         },
         "scores": {
           "$team": {
             "$hole": {
               ".write": "newData.exists() && (!data.exists() || newData.child('at').val() >= data.child('at').val())",
               ".validate": "root.child('rounds').child($round).child('setup/teams').child($team).exists() && $hole.matches(/^h([1-9]|1[0-8])$/) && newData.hasChildren(['s', 'm', 'at'])",
-              "s": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15 && newData.val() % 1 === 0" },
-              "m": { ".validate": "newData.isBoolean()" },
-              "at": { ".validate": "newData.isNumber() && newData.val() <= now + 60000" },
-              "$other": { ".validate": false }
+              "s": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15 && newData.val() % 1 === 0"
+              },
+              "m": {
+                ".validate": "newData.isBoolean()"
+              },
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "notice": {
+          ".write": "newData.parent().parent().parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().parent().parent().child('proof/n').val() > root.child('proof/n').val())",
+          ".validate": "root.child('rounds').child($round).child('setup').exists() && newData.hasChildren(['text', 'at'])",
+          "text": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 140"
+          },
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "chat": {
+          "$message": {
+            ".write": "(!data.exists() && newData.exists()) || (data.exists() && !newData.exists() && newData.parent().parent().parent().parent().child('proof/n').isString() && (!root.child('proof/n').exists() || newData.parent().parent().parent().parent().child('proof/n').val() > root.child('proof/n').val()))",
+            ".validate": "$message.matches(/^[a-z0-9]{1,30}$/) && root.child('rounds').child($round).child('setup').exists() && newData.hasChildren(['text', 'name', 'at'])",
+            "text": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
+            "team": {
+              ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,20}$/)"
+            },
+            "at": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
             }
           }
         }

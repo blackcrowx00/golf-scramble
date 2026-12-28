@@ -32,7 +32,9 @@ export function readRound(id, raw) {
     .map((t, i) => ({ ...t, color: TEAM_COLORS[i % TEAM_COLORS.length] }));
   return {
     id, name: st.name, date: st.date, courseName: st.course.name, pars: [...st.course.pars].map(Number),
-    teams, mulligans: !!st.mulligans, phoneAlerts: st.phoneAlerts || 'off', scores: raw.scores || {}
+    teams, mulligans: !!st.mulligans, phoneAlerts: st.phoneAlerts || 'off', scores: raw.scores || {},
+    notice: raw.notice && raw.notice.text ? raw.notice : null,
+    chat: Object.entries(raw.chat || {}).map(([mid, m]) => ({ id: mid, ...m })).sort((a, b) => b.at - a.at)
   };
 }
 

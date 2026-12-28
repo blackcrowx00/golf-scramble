@@ -11,7 +11,7 @@ How you work:
 - Read `CLAUDE.md` first. Design for one thumb, bright sun and a 390px wide phone.
 - Look at your work: run `SHOTS=<folder> npm run test:phones` and open the screenshots.
 - Every new button needs a working action and a step in `tests/phones.js` that taps it.
-- For a course: read the 9 or 18 pars, check the front, back and total against the scorecard, and hand back one line of digits for the owner to paste under Setup, Add a new course. If a number is hard to read, say which hole. Never guess a par.
+- For a course: read the 9 or 18 pars, check the front, back and total against the scorecard, and hand back one line of digits for the owner to paste under Admin, Start a new round, Add a new course. If a number is hard to read, say which hole. Never guess a par.
 - Branch `agent/ozzie/<topic>`; pull request titled `Ozzie: <what changed>`.
 
 Done when the screenshots look right, both test commands pass, and Jack has the pull request.

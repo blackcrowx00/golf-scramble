@@ -12,6 +12,8 @@ const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOff
 const niceDate = s => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const appUrl = () => new URL('./', location.href).href;
 
+const SHORT = { all: 'All', good: 'Birdies+', off: 'Off' };
+const QUICK_NOTICES = ['Lunch at the turn.', 'Weather delay. Stay where you are.', 'Play is back on.', 'All done? Meet at the clubhouse.'];
 const ALERTS = { all: 'Every score', good: 'Birdies or better', off: 'Off' };
 let tab = 'board', myTeam = null, teamRound = null, alertsOn = store.get('alerts') || 'all';
 let hole = null, draft = null;        // score screen: draft is null until you touch it
@@ -36,11 +38,13 @@ function render() {
   }
   $('#title').textContent = round ? round.name : 'Golf Scramble';
   $('#subtitle').textContent = round ? `${round.courseName} · Par ${round.pars.reduce((a, b) => a + b, 0)}` : '';
-  $('#alerts').textContent = 'Alerts: ' + ALERTS[alertsOn];
+  $('#alerts').textContent = 'Alerts: ' + SHORT[alertsOn];
   if (s.connected) offlineSince = null; else offlineSince ??= Date.now();
   renderStatus();
   renderBoard(); renderCard(); renderScore();
-  if (!form) renderSetup();           // never redraw over someone's typing
+  renderNotice(); renderChat();
+  // never redraw over someone's typing
+  if (!form && ![...document.querySelectorAll('#tab-admin input, #tab-admin textarea')].some(i => i.value || i === document.activeElement)) renderSetup();
 }
 
 function renderStatus() {
@@ -64,11 +68,11 @@ const empty = () => `<div class="empty"><h2>${noRound() ? 'No round yet' : 'Conn
   ${noRound() ? '<button class="primary" data-act="new-round">Set up a round</button>' : ''}</div>`;
 
 function renderBoard() {
-  if (!round) { $('#tab-board').innerHTML = empty(); return; }
+  if (!round) { $('#board').innerHTML = empty(); return; }
   const rows = leaderboard(round), all = rows.length && rows.every(r => r.done);
   const winners = all ? rows.filter(r => r.toPar === rows[0].toPar).map(r => r.team.name) : [];
   const latest = latestScores(round, 6);
-  $('#tab-board').innerHTML = `
+  $('#board').innerHTML = `
     ${all ? `<p class="winner">${winners.length > 1 ? 'Tied: ' + esc(winners.join(' and ')) : esc(winners[0]) + ' wins!'}</p>` : ''}
     <ol class="board">${rows.map(r => `<li style="--c:${r.team.color}">
       <span class="pos">${r.pos}</span>
@@ -115,7 +119,76 @@ function renderScore() {
       ${saved ? '<button data-act="clear-score" class="ghost">Clear this hole</button>' : ''}</div>`;
 }
 
-// ---------- setup ----------
+// ---------- announcements and chat ----------
+let noticeRound = null, noticeAt = 0;
+function renderNotice() {
+  const n = round && !sync.state.viewId ? round.notice : null;
+  $('#notice').textContent = n ? n.text : '';
+  if (!round || sync.state.viewId) return;
+  const at = n ? n.at : 0;
+  if (noticeRound === round.id && at > noticeAt && tab !== 'admin') { toast('Announcement: ' + n.text, 'good'); chime(true); }
+  noticeRound = round.id; noticeAt = Math.max(at, noticeAt);
+}
+function renderChat() {
+  const past = !!sync.state.viewId, list = round ? round.chat : [];
+  $('#chat-form').hidden = !round || past;
+  if (round && !past) {
+    if (tab === 'chat' && list[0]) store.set('chatSeen', list[0].at);
+    const seen = store.get('chatSeen') || 0, n = list.filter(m => m.at > seen).length;
+    $('#nav-chat').textContent = n ? `Chat (${n > 99 ? '99+' : n})` : 'Chat';
+  }
+  $('#chat-list').innerHTML = !round ? '<p>Chat opens when a round starts.</p>' : list.slice(0, 200).map(m => {
+    const t = round.teams.find(x => x.id === m.team);
+    return `<div class="chat" style="--c:${t ? t.color : '#59605B'}"><b>${esc([m.name, t && t.name].filter(Boolean).join(' · '))}</b>
+      <small>${esc(new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</small><p>${esc(m.text)}</p>
+      ${store.get('admin') && !past ? `<button class="ghost small" data-unchat="${esc(m.id)}">Delete</button>` : ''}</div>`;
+  }).join('') || '<p>No messages yet.</p>';
+}
+async function sendChat(text) {
+  const name = $('#chat-name').value.trim();
+  if (!text.trim() || chatting) return;
+  if (!name && !myTeam) { toast('Add your name first.', 'plain'); $('#chat-name').focus(); return; }
+  store.set('name', name);
+  const m = { name, text: text.trim() };
+  if (myTeam) m.team = myTeam;
+  chatting = true;
+  try { await sync.sendChat(newId(), m); if ($('#chat-text').value === text) $('#chat-text').value = ''; toast('Sent.', 'plain'); }
+  catch (err) { toast(isRefused(err) ? 'Not sent: Firebase refused it. Tell the host.' : 'Not sent: no signal. Try again in a moment.', 'plain'); }
+  finally { chatting = false; }
+}
+const isRefused = err => /permission/i.test(err.message);
+const adminError = err => (isRefused(err) ? 'Your admin code was refused. Tap Lock admin, then enter it again.' : 'Not saved: no signal. Try again in a moment.');
+let announcing = false, chatting = false;
+async function announce(text) {
+  if (announcing) return;
+  announcing = true;
+  const phones = round && round.phoneAlerts !== 'off';
+  try {
+    await sync.announce(text);
+    if (text && phones && CONFIG.ntfyTopic) sendPush(JSON.stringify({ topic: CONFIG.ntfyTopic, title: 'Golf Scramble announcement', message: text, priority: 4, click: appUrl() }));
+    if (!form && $('#notice-text')) { const typed = text ? '' : $('#notice-text').value; renderSetup(); $('#notice-text').value = typed; }
+    toast(text ? 'Sent to every phone.' : 'Announcement cleared.', 'plain');
+  } catch (err) { toast(adminError(err), 'plain'); } finally { announcing = false; }
+}
+
+// Help, past rounds: below the leaderboard, for everyone.
+function renderMore() {
+  const open = !!document.querySelector('#more details[open]');
+  $('#more').innerHTML = `<details ${open ? 'open' : ''}><summary>Invite, locked-phone alerts, past rounds</summary>
+    <h2>Get everyone on</h2>
+    <p>Same link every time. On an iPhone, open it in Safari, tap Share, then Add to Home Screen.</p>
+    <button class="ghost" data-act="share">Share the link</button>
+    <h2>Alerts on a locked phone</h2>
+    <p>Alerts show here while the app is open. To get them with the phone in your pocket, do this once:</p>
+    <ol class="steps"><li>Install the free app called <b>ntfy</b>.</li><li>In ntfy, tap + and subscribe to this name:<br><code>${esc(CONFIG.ntfyTopic)}</code></li></ol>
+    <button class="ghost" data-act="copy-topic">Copy the name</button>
+    <h2>Past rounds</h2>
+    ${past ? past.map(r => `<div class="past"><span><b>${esc(r.name)}</b><small>${esc(r.courseName)}, ${esc(niceDate(r.date))}</small></span>
+        <button class="ghost" data-view="${esc(r.id)}">View</button>${store.get('admin') ? `<button class="ghost" data-live="${esc(r.id)}">Make live</button>` : ''}</div>`).join('') || '<p>None yet.</p>'
+      : '<button class="ghost" data-act="show-past">Show past rounds</button>'}</details>`;
+}
+
+// ---------- admin ----------
 const courses = () => {
   const mine = Object.entries(sync.state.courses).filter(([, c]) => c && validPars(c.pars)).map(([id, c]) => ({ id, ...c, saved: true }));
   return mine.concat(STARTER_COURSES.filter(c => !mine.some(m => m.id === c.id))).sort((a, b) => a.name.localeCompare(b.name));
@@ -131,34 +204,41 @@ function openForm(isNew) {
     courseId: '', courseName: isNew ? '' : st.course.name, pars: isNew ? '' : st.course.pars, base: isNew ? '' : JSON.stringify(st),
     mulligans: st ? !!st.mulligans : true, phoneAlerts: st ? st.phoneAlerts : 'all', msg: ''
   };
-  renderSetup(); showTab('setup'); scrollTo(0, 0);
+  renderSetup(); showTab('admin'); scrollTo(0, 0);
 }
 
 function readForm() {               // copy what's typed into the form before any redraw
   if (!form) return;
-  document.querySelectorAll('#tab-setup [data-f]').forEach(i => { form[i.dataset.f] = i.value; });
-  document.querySelectorAll('#tab-setup [data-tn]').forEach(i => { form.teams[i.dataset.tn].name = i.value; });
-  document.querySelectorAll('#tab-setup [data-tp]').forEach(i => { form.teams[i.dataset.tp].players = i.value; });
+  document.querySelectorAll('#tab-admin [data-f]').forEach(i => { form[i.dataset.f] = i.value; });
+  document.querySelectorAll('#tab-admin [data-tn]').forEach(i => { form.teams[i.dataset.tn].name = i.value; });
+  document.querySelectorAll('#tab-admin [data-tp]').forEach(i => { form.teams[i.dataset.tp].players = i.value; });
 }
 
 function renderSetup() {
-  const el = $('#tab-setup');
+  const el = $('#tab-admin');
+  if (!store.get('admin')) {
+    form = null;
+    el.innerHTML = `<h2>Admin</h2><p>For the host: set up rounds, courses and teams, and send announcements.</p>
+      <form id="code-form"><label>Admin code<input id="code" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+      <p class="msg" id="code-msg" role="alert"></p><button class="primary">Unlock</button></form>`;
+    return;
+  }
   if (!form) {
+    const live = round && !sync.state.viewId;
     el.innerHTML = `
-      ${round && !sync.state.viewId ? `<h2>This round</h2><p>${esc(round.courseName)}, ${esc(niceDate(round.date))}. ${round.teams.length} teams.</p>
-        <button class="primary" data-act="edit-round">Change teams or course</button>` : ''}
-      <button class="${round && !sync.state.viewId ? 'ghost' : 'primary'}" data-act="new-round">Start a new round</button>
-      <h2>Get everyone on</h2>
-      <p>Same link every time. On an iPhone, open it in Safari, tap Share, then Add to Home Screen.</p>
-      <button class="ghost" data-act="share">Share the link</button>
-      <h2>Alerts on a locked phone</h2>
-      <p>Alerts show here while the app is open. To get them with the phone in your pocket, do this once:</p>
-      <ol class="steps"><li>Install the free app called <b>ntfy</b>.</li><li>In ntfy, tap + and subscribe to this name:<br><code>${esc(CONFIG.ntfyTopic)}</code></li></ol>
-      <button class="ghost" data-act="copy-topic">Copy the name</button>
-      <h2>Past rounds</h2>
-      ${past ? past.map(r => `<div class="past"><span><b>${esc(r.name)}</b><small>${esc(r.courseName)}, ${esc(niceDate(r.date))}</small></span>
-          <button class="ghost" data-view="${esc(r.id)}">View</button><button class="ghost" data-live="${esc(r.id)}">Make live</button></div>`).join('') || '<p>None yet.</p>'
-        : '<button class="ghost" data-act="show-past">Show past rounds</button>'}`;
+      ${live ? `<h2>Announcement</h2>
+        ${round.notice ? `<p class="now">Showing now: ${esc(round.notice.text)}</p><button class="ghost" data-act="clear-notice">Clear it</button>` : ''}
+        <form id="notice-form"><label>Message to every phone<textarea id="notice-text" rows="2" maxlength="140"></textarea></label>
+        <div class="presets">${QUICK_NOTICES.map((q, i) => `<button type="button" class="ghost small" data-notice="${i}">${esc(q)}</button>`).join('')}</div>
+        <button class="primary">Send to everyone</button></form>
+        <p>${round.phoneAlerts === 'off' ? 'Locked-phone alerts are off for this round, so this shows in the app only.' : 'It also goes to locked phones that have ntfy.'}</p>
+        <h2>This round</h2><p>${esc(round.courseName)}, ${esc(niceDate(round.date))}. ${round.teams.length} teams.</p>
+        <button class="primary" data-act="edit-round">Change teams or course</button>` : '<h2>Rounds</h2>'}
+      <button class="${live ? 'ghost' : 'primary'}" data-act="new-round">Start a new round</button>
+      <p class="hint">To fix any team's score, use the Score tab. To delete a chat message, use the Chat tab.</p>
+      <h2>Admin code</h2>
+      <form id="newcode-form"><label>New code (4 to 12 digits)<input id="newcode" inputmode="numeric" autocomplete="off" maxlength="12"></label><button class="ghost">Change the code</button></form>
+      <button class="ghost" data-act="lock">Lock admin on this phone</button>`;
     return;
   }
   const f = form, picked = courses().find(c => c.id === f.courseId);
@@ -226,13 +306,13 @@ async function saveRound() {
     const same = courses().find(c => c.name.toLowerCase() === courseName.toLowerCase());
     const add = !same || same.pars !== f.pars ? { [same ? same.id : newId()]: { name: courseName, pars: f.pars } } : {};
     await sync.saveSetup(f.rid, setup, f.isNew, add);
-    form = null; past = null;
+    form = null; past = null; renderMore();
     if (f.isNew) sync.view(null);
     showTab('board'); render();
     toast(f.isNew ? 'The round is live on every phone.' : 'Saved on every phone.', 'plain');
   } catch (err) {
     f.busy = false;
-    f.msg = /permission/i.test(err.code || err.message) ? 'Firebase refused this. The rules need updating (docs/SETUP.md, step 1).' : 'Not saved: no signal. Try again in a moment.';
+    f.msg = /permission/i.test(err.code || err.message) ? 'Your admin code was refused. Tap Cancel, then Lock admin, and enter it again.' : 'Not saved: no signal. Try again in a moment.';
     renderSetup();
   }
 }
@@ -287,8 +367,10 @@ function onDropped(p) {
 // ---------- taps ----------
 function showTab(t) {
   tab = t;
-  ['board', 'card', 'score', 'setup'].forEach(x => { $('#tab-' + x).hidden = x !== t; });
+  ['board', 'card', 'score', 'chat', 'admin'].forEach(x => { $('#tab-' + x).hidden = x !== t; });
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('#admin').classList.toggle('on', t === 'admin');
+  if (t === 'chat') renderChat();
 }
 function setDraft(change) {
   const saved = getScore(round, myTeam, hole);
@@ -315,7 +397,10 @@ const ACTIONS = {
     toast('Alerts on this phone: ' + ALERTS[alertsOn], 'plain');
   },
   'back-live': () => sync.view(null),
-  'new-round': () => openForm(true),
+  admin() { if (!form) renderSetup(); showTab('admin'); scrollTo(0, 0); },
+  lock() { store.set('admin', null); renderSetup(); renderMore(); renderChat(); toast('Admin is locked on this phone.', 'plain'); },
+  'clear-notice': () => announce(null),
+  'new-round'() { if (store.get('admin')) return openForm(true); ACTIONS.admin(); },
   'edit-round': () => openForm(false),
   'cancel-form': () => { if (form.busy) return; form = null; renderSetup(); },
   'save-round': saveRound,
@@ -326,7 +411,7 @@ const ACTIONS = {
   'form-mulligans': () => redrawForm(f => { f.mulligans = !f.mulligans; }),
   async 'delete-course'() {
     if (!confirm('Delete this saved course? Rounds already played on it are kept.')) return;
-    try { await sync.deleteCourse(form.courseId); redrawForm(f => { f.courseId = ''; }); } catch { toast('Not deleted. Try again with signal.', 'plain'); }
+    try { await sync.deleteCourse(form.courseId); redrawForm(f => { f.courseId = ''; }); } catch (err) { toast(adminError(err), 'plain'); }
   },
   async share() {
     if (navigator.share) { try { await navigator.share({ title: 'Golf Scramble', url: appUrl() }); } catch { /* closed the sheet */ } } else copy(appUrl());
@@ -337,7 +422,7 @@ const ACTIONS = {
       const all = await sync.allRounds();
       past = Object.entries(all).map(([id, r]) => readRound(id, r)).filter(r => r && r.id !== sync.state.liveId)
         .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
-      renderSetup();
+      renderMore();
     } catch { toast('Could not load past rounds. Try again with signal.', 'plain'); }
   }
 };
@@ -354,11 +439,34 @@ document.addEventListener('click', async e => {
     const t = form.teams[d.drop];
     if (!form.isNew && Object.values((round.scores || {})[t.id] || {}).some(x => x.s) && !confirm(`${t.name} already has scores. Remove them anyway?`)) return;
     redrawForm(f => f.teams.splice(d.drop, 1));
-  } else if (d.view) { past = null; sync.view(d.view); showTab('board'); }
+  } else if (d.view) { past = null; renderMore(); sync.view(d.view); showTab('board'); }
   else if (d.live) {
     if (!confirm('Move every phone to this round?')) return;
-    try { await sync.makeLive(d.live); past = null; sync.view(null); showTab('board'); } catch { toast('Not changed. Try again with signal.', 'plain'); }
+    try { await sync.makeLive(d.live); past = null; sync.view(null); renderMore(); showTab('board'); } catch (err) { toast(adminError(err), 'plain'); }
+  } else if (d.quick) sendChat(d.quick);
+  else if (d.notice) { $('#notice-text').value = QUICK_NOTICES[d.notice]; }
+  else if (d.unchat) {
+    if (!confirm('Delete this message for everyone?')) return;
+    try { await sync.deleteChat(d.unchat); } catch (err) { toast(adminError(err), 'plain'); }
   } else if (ACTIONS[d.act]) ACTIONS[d.act]();
+});
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id === 'chat-form') sendChat($('#chat-text').value);
+  else if (e.target.id === 'notice-form') { const t = $('#notice-text').value.trim(); if (t) announce(t); }
+  else if (e.target.id === 'code-form') {
+    const code = $('#code').value.trim(), msg = $('#code-msg');
+    msg.textContent = 'Checking…';
+    try {
+      if (!/^[0-9]{4,12}$/.test(code)) throw new Error('permission');
+      if (await sync.unlock(code)) toast('This is now the admin code.', 'plain');
+      renderSetup(); renderMore(); renderChat(); }
+    catch (err) { msg.textContent = isRefused(err) ? 'That code is not right. If no code has been set yet, the new Firebase rules may not be in (docs/SETUP.md, step 1).' : 'No signal. Try again in a moment.'; }
+  } else if (e.target.id === 'newcode-form') {
+    const code = $('#newcode').value.trim();
+    if (!/^[0-9]{4,12}$/.test(code)) return toast('Use 4 to 12 digits.', 'plain');
+    try { await sync.changeCode(code); renderSetup(); toast('The admin code is changed.', 'plain'); } catch (err) { toast(adminError(err), 'plain'); }
+  }
 });
 document.addEventListener('change', async e => {
   if (e.target.id === 'course-pick') {
@@ -367,5 +475,7 @@ document.addEventListener('change', async e => {
   } else if (e.target.id === 'course-file' && e.target.files[0]) usePars(await e.target.files[0].text());
 });
 
+window.appBusy = () => !!(form || draft || $('#chat-text').value || [...document.querySelectorAll('#tab-admin input, #tab-admin textarea')].some(i => i.value));
+$('#chat-name').value = store.get('name') || '';
+renderMore();
 render();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
