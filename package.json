@@ -1,0 +1,8 @@
+{
+  "name": "golf-scramble", "private": true, "type": "module",
+  "scripts": {
+    "start": "npx --yes http-server -p 8080 -c-1 .",
+    "test": "node --test tests/logic.test.js",
+    "test:phones": "npx --yes firebase-tools@14 emulators:exec --project demo-golf --only database \"node tests/phones.js\""
+  }
+}
